@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tateti · Juan Pacheco</title>
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" rel="stylesheet">
+<style>
+  /* Hoja de cuaderno cuadriculado, jugado a birome */
+  :root{color-scheme:light;--papel:#f7f5ec;--cuadro:#c9d8e6;--margen:#d9736b;--lapiz:#3b3d42;--azul:#1f46a8;--rojo:#bd2f2a}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{min-height:100svh;display:grid;place-items:center;padding:24px 20px 24px 44px;color:var(--lapiz);font:20px/1.4 "Patrick Hand","Segoe Print",cursive;
+    background-color:var(--papel);
+    background-image:linear-gradient(90deg,transparent 30px,var(--margen) 30px 32px,transparent 32px),linear-gradient(var(--cuadro) 1px,transparent 1px),linear-gradient(90deg,var(--cuadro) 1px,transparent 1px);
+    background-size:100% 100%,24px 24px,24px 24px}
+  main{width:min(384px,100%);display:grid;gap:18px;text-align:center}
+  h1{font-size:64px;font-weight:400;line-height:1;color:var(--azul);transform:rotate(-2deg)}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  button:disabled{cursor:default}
+  button:focus-visible,a:focus-visible{outline:2px dashed var(--azul);outline-offset:2px}
+
+  /* El nivel elegido queda rodeado a mano */
+  .niveles{display:flex;justify-content:center;gap:14px}
+  .niveles button{position:relative;padding:4px 16px;font-size:23px}
+  .niveles button[aria-pressed=true]{color:var(--rojo)}
+  .niveles button[aria-pressed=true]::after{content:"";position:absolute;inset:-2px -2px;border:2px solid var(--rojo);border-radius:50% 46% 52% 48%;transform:rotate(-4deg)}
+
+  #estado{font-size:28px;min-height:40px}
+
+  .hoja{position:relative;aspect-ratio:1}
+  .hoja>svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-linecap:round;pointer-events:none}
+  .rayas{stroke:var(--lapiz);stroke-width:3.5}
+  .tachado{stroke-width:6}
+  .tablero{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);height:100%}
+  .tablero button{display:grid;place-items:center;min-width:0;min-height:0}
+  .tablero button:not(:disabled):hover{background:rgb(31 70 168 / .07)}
+  .tablero svg{width:66%;height:66%;fill:none;stroke-width:6;stroke-linecap:round}
+  .X{stroke:var(--azul)} .O{stroke:var(--rojo)}
+  .trazo{stroke-dasharray:1;animation:trazo .3s ease-out both}
+  @keyframes trazo{from{stroke-dashoffset:1}}
+  @media (prefers-reduced-motion:reduce){.trazo{animation:none}}
+
+  /* Marcador con palitos */
+  .marcador{display:grid;grid-template-columns:repeat(3,1fr);border-top:2px solid var(--lapiz);padding-top:6px}
+  .marcador>div+div{border-left:2px solid var(--lapiz)}
+  .palitos{display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:6px;min-height:40px;padding:6px 4px}
+  .palitos svg{height:28px;fill:none;stroke:var(--azul);stroke-width:2.2;stroke-linecap:round}
+
+  #otra{justify-self:center;padding:2px 10px;font-size:26px;color:var(--azul);text-decoration:underline wavy;text-underline-offset:7px}
+  #otra:disabled{opacity:.4}
+  a{color:var(--lapiz);font-size:17px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Tateti</h1>
+  <div class="niveles" role="group" aria-label="Nivel"></div>
+  <div id="estado" role="status">Cargando Python…</div>
+  <div class="hoja">
+    <svg class="rayas" viewBox="0 0 300 300" aria-hidden="true">
+      <path d="M101 8C97 90 103 190 99 293"/><path d="M199 6C203 100 197 200 201 292"/>
+      <path d="M7 99C90 103 200 96 294 101"/><path d="M6 202C100 197 210 204 293 199"/>
+    </svg>
+    <div class="tablero"></div>
+    <svg class="tachado" viewBox="0 0 300 300" aria-hidden="true"></svg>
+  </div>
+  <div class="marcador">
+    <div>Vos<div class="palitos" id="ganadas"></div></div>
+    <div>Empates<div class="palitos" id="empates"></div></div>
+    <div>Máquina<div class="palitos" id="perdidas"></div></div>
+  </div>
+  <button id="otra" disabled>Otra partida</button>
+  <a href="https://github.com/pachecus/TicTacToe">Ver el código</a>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
+<script>
+  const trazo = (d, demora = 0) => `<path class="trazo" pathLength="1" style="animation-delay:${demora}s" d="${d}"/>`;
+  const FIGURAS = {
+    X: `<svg class="X" viewBox="0 0 100 100" aria-hidden="true">${trazo("M17 15C40 38 62 60 85 87")}${trazo("M84 14C64 40 40 62 14 85", .15)}</svg>`,
+    O: `<svg class="O" viewBox="0 0 100 100" aria-hidden="true">${trazo("M56 13C28 10 11 30 13 53C15 78 36 90 57 86C80 81 91 62 86 40C82 21 66 11 45 16")}</svg>`
+  };
+  const estado = document.getElementById("estado");
+  const otra = document.getElementById("otra");
+  const tachado = document.querySelector(".tachado");
+  const marcas = { ganadas: 0, empates: 0, perdidas: 0 };
+  let logica, pyodide, tablero, turno = false, nivel = 1, partida = 0;
+
+  const celdas = Array.from({ length: 9 }, (_, i) => {
+    const b = document.createElement("button");
+    b.disabled = true;
+    b.onclick = () => jugar(i);
+    document.querySelector(".tablero").append(b);
+    return b;
+  });
+
+  const niveles = ["Fácil", "Medio", "Difícil"].map((nombre, i) => {
+    const b = document.createElement("button");
+    b.textContent = nombre;
+    b.onclick = () => { nivel = i + 1; marcarNivel(); if (logica) nueva(); };
+    document.querySelector(".niveles").append(b);
+    return b;
+  });
+  const marcarNivel = () => niveles.forEach((b, i) => b.setAttribute("aria-pressed", i + 1 === nivel));
+
+  function pintar() {
+    celdas.forEach((c, i) => {
+      const ficha = tablero[i];
+      if (c.dataset.ficha !== ficha) {
+        c.dataset.ficha = ficha;
+        c.innerHTML = FIGURAS[ficha] || "";
+        c.setAttribute("aria-label", `Casilla ${i + 1}: ${ficha === "-" ? "vacía" : ficha}`);
+      }
+      c.disabled = !turno || ficha !== "-";
+    });
+  }
+
+  // Cuenta en grupos de cinco: cuatro palitos y uno cruzado
+  function anotar(clave) {
+    const n = ++marcas[clave];
+    const grupos = Array.from({ length: Math.ceil(n / 5) }, (_, g) => {
+      const k = Math.min(5, n - g * 5);
+      let d = "";
+      for (let j = 0; j < Math.min(k, 4); j++) d += `M${5 + j * 7} 4L${4 + j * 7} 26`;
+      if (k === 5) d += "M1 21L30 8";
+      return `<svg viewBox="0 0 31 30" aria-hidden="true"><path d="${d}"/></svg>`;
+    });
+    const caja = document.getElementById(clave);
+    caja.innerHTML = grupos.join("");
+    caja.setAttribute("role", "img");
+    caja.setAttribute("aria-label", n);
+  }
+
+  // Raya sobre las tres que ganaron
+  function tachar(linea, ganoJugador) {
+    const centro = i => [50 + (i % 3) * 100, 50 + Math.floor(i / 3) * 100];
+    const [ax, ay] = centro(linea[0]), [bx, by] = centro(linea[2]);
+    const largo = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / largo * 34, uy = (by - ay) / largo * 34;
+    tachado.style.stroke = ganoJugador ? "var(--azul)" : "var(--rojo)";
+    tachado.innerHTML = trazo(`M${ax - ux} ${ay - uy}Q${(ax + bx) / 2 + 4} ${(ay + by) / 2 - 4} ${bx + ux} ${by + uy}`, .3);
+  }
+
+  // Llama a una función de logica.py pasándole el tablero como lista de Python
+  function py(funcion, ...args) {
+    const lista = pyodide.toPy(tablero);
+    const r = logica[funcion](lista, ...args);
+    lista.destroy();
+    if (r && r.toJs) { const js = r.toJs(); r.destroy(); return js; }
+    return r;
+  }
+
+  function terminar() {
+    const resultado = py("evaluar_tablero");
+    if (resultado === undefined) return false;
+    turno = false;
+    anotar(resultado === 1 ? "ganadas" : resultado === -1 ? "perdidas" : "empates");
+    estado.textContent = resultado === 1 ? "¡Ganaste!" : resultado === -1 ? "Ganó la máquina" : "Empate";
+    pintar();
+    const linea = py("linea_ganadora");
+    if (linea) tachar(linea, resultado === 1);
+    return true;
+  }
+
+  function jugar(i) {
+    if (!turno || tablero[i] !== "-") return;
+    tablero[i] = "X";
+    turno = false;
+    pintar();
+    if (terminar()) return;
+    estado.textContent = "Pensando…";
+    const actual = partida;
+    setTimeout(() => {
+      if (actual !== partida) return; // se empezó otra partida mientras tanto
+      tablero[py("jugada_maquina", nivel)] = "O";
+      if (terminar()) return;
+      turno = true;
+      estado.textContent = "Te toca";
+      pintar();
+    }, 350);
+  }
+
+  function nueva() {
+    partida++;
+    tablero = Array(9).fill("-");
+    turno = true;
+    tachado.innerHTML = "";
+    estado.textContent = "Te toca";
+    pintar();
+  }
+
+  marcarNivel();
+  (async () => {
+    try {
+      pyodide = await loadPyodide();
+      const r = await fetch("Tateti/logica.py", { cache: "no-cache" });
+      if (!r.ok) throw new Error(`logica.py: ${r.status}`);
+      pyodide.FS.writeFile("logica.py", await r.text());
+      logica = pyodide.pyimport("logica");
+      otra.disabled = false;
+      otra.onclick = nueva;
+      nueva();
+    } catch (e) {
+      console.error(e);
+      estado.textContent = "No se pudo cargar el juego. Probá recargar.";
+    }
+  })();
+</script>
+</body>
+</html>
